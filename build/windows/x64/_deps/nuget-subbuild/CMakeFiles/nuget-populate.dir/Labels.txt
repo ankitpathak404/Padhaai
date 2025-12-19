@@ -1,0 +1,15 @@
+# Target labels
+ nuget-populate
+# Source files and their labels
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/nuget-populate
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/dcb647b4fbacf8a5e4bd5b91c905beed/nuget-populate.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/00875cefa988d623fb6624027b0e0f44/nuget-populate-complete.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/4282e77a4019583a174387dd7b7491fa/nuget-populate-build.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/4282e77a4019583a174387dd7b7491fa/nuget-populate-configure.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/4282e77a4019583a174387dd7b7491fa/nuget-populate-copyfile.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/4282e77a4019583a174387dd7b7491fa/nuget-populate-download.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/4282e77a4019583a174387dd7b7491fa/nuget-populate-install.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/4282e77a4019583a174387dd7b7491fa/nuget-populate-mkdir.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/4282e77a4019583a174387dd7b7491fa/nuget-populate-patch.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/4282e77a4019583a174387dd7b7491fa/nuget-populate-test.rule
+D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/4282e77a4019583a174387dd7b7491fa/nuget-populate-update.rule

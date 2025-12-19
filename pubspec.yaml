@@ -1,0 +1,58 @@
+name: sihapp
+description: "Education app"
+
+publish_to: 'none'
+
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.9.2
+
+
+dependencies:
+  flutter:
+    sdk: flutter
+  google_fonts: ^6.2.1
+  cupertino_icons: ^1.0.8
+  flutter_drawing_board: ^0.9.8
+  video_player: ^2.10.0
+  socket_io_client: ^3.1.2
+  lottie: ^3.3.2
+  permission_handler: ^12.0.1
+  nearby_connections: ^4.3.0
+  file_picker: ^10.3.3
+  path_provider: ^2.1.5
+  supabase_flutter: ^2.8.3
+
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  image_path: "assets/icon.png"
+  min_sdk_android: 21
+
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/google.png
+    - assets/light/logo.png
+    - assets/dark/logo.png
+    - assets/STUDENT.json
+    - assets/downloading.json
+    - assets/Share.json
+    - assets/clouddownload.json
+    - assets/classcontent.json
+    - assets/images/user.png
+    - assets/images/workplace.png
+    - assets/images/classroom.png
+    - assets/images/videoconference.png
+    - assets/images/courses.png
+
+
