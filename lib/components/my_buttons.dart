@@ -23,10 +23,10 @@ class MyButtons extends StatelessWidget {
         padding: EdgeInsets.all(25),
         child: Center(
           child: Text(text,
-            style: TextStyle(
+            style: const TextStyle(
               fontWeight: FontWeight.bold,
               fontSize: 16,
-
+              color: Colors.white,
             ),
           ),
         ),

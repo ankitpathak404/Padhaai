@@ -12,7 +12,12 @@ import 'package:sihapp/pages/FacultyHomePage.dart';
 import 'package:sihapp/pages/HomePage.dart';
 import 'package:sihapp/pages/ProfilePage.dart';
 import 'package:sihapp/pages/StudentHomePage.dart';
+import 'package:sihapp/pages/UploadPage.dart';
+import 'package:sihapp/pages/BoardPlusPage.dart';
 import 'package:sihapp/pages/SplashPage.dart';
+import 'package:sihapp/auth/LoginRolePage.dart';
+import 'package:sihapp/pages/StudentLoginPage.dart';
+import 'package:sihapp/pages/FacultyLoginPage.dart';
 import 'Theme/darkmode.dart';
 import 'Theme/lightmode.dart';
 
@@ -49,7 +54,18 @@ class MyApp extends StatelessWidget {
         '/downloading':(context)=> DownloadPage(),
         '/nearbypage':(context)=>NearbyviewPage(),
         '/nearbysend':(context)=>NearbysendPage(),
-        '/nearbyreceive':(context)=>NearbyreceivePage()
+        '/nearbyreceive':(context)=>NearbyreceivePage(),
+        '/upload': (context) => const UploadPage(),
+        '/login_role': (context) => const LoginRolePage(),
+        '/student_login': (context) => StudentLoginPage(
+          onTap: () => Navigator.pushNamed(context, '/student_register'),
+          onBack: () => Navigator.pop(context),
+        ),
+        '/faculty_login': (context) => FacultyLoginPage(
+          onTap: () => Navigator.pushNamed(context, '/faculty_register'),
+          onBack: () => Navigator.pop(context),
+        ),
+        '/board_plus': (context) => const BoardPlusPage(),
 
       },
     );

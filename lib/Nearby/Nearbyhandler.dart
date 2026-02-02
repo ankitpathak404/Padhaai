@@ -121,8 +121,9 @@ class _NearbyServicePageState extends State<NearbyServicePage> {
     _log("Starting Discovery");
     try {
       bool result = await nearby.startDiscovery(
-        serviceId,
+        userName,
         strategy,
+        serviceId: serviceId,
         onEndpointFound: (id, name, serviceIdFound) {
           _log("Endpoint found: $name ($id) serviceId: $serviceIdFound");
           setState(() {

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:socket_io_client/socket_io_client.dart' as IO;
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:sihapp/services/mysql_service.dart';
+import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 
 // Custom drawing data models
 class DrawingPoint {
@@ -106,42 +108,37 @@ class DrawingPainter extends CustomPainter {
     }
   }
 
-  // In your DrawingPainter class
   void _drawStroke(Canvas canvas, DrawingStroke stroke) {
-    // Do nothing if there are no points
     if (stroke.points.isEmpty) return;
 
-    // If there's only one point (a tap), draw a small circle
     if (stroke.points.length == 1) {
       final point = stroke.points.first;
       canvas.drawCircle(point.point, point.paint.strokeWidth / 2, point.paint);
       return;
     }
 
-    // For a continuous line, draw segments between each pair of points
     for (int i = 0; i < stroke.points.length - 1; i++) {
       final p1 = stroke.points[i];
       final p2 = stroke.points[i + 1];
-
-      // Draw a line from point 1 to point 2
       canvas.drawLine(p1.point, p2.point, p1.paint);
     }
   }
+
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
 }
 
-// Creator Canvas Widget
+// Creator Canvas Widget using Supabase
 class CreatorCanvas extends StatefulWidget {
   final String? roomId;
   final String? username;
-  final String serverUrl;
+  final String serverUrl; // Unused now, but kept for compatibility
 
   const CreatorCanvas({
     Key? key,
     this.roomId,
     this.username,
-    this.serverUrl = 'http://10.243.255.250:3000',
+    this.serverUrl = '',
   }) : super(key: key);
 
   @override
@@ -149,7 +146,11 @@ class CreatorCanvas extends StatefulWidget {
 }
 
 class _CreatorCanvasState extends State<CreatorCanvas> {
-  late IO.Socket socket;
+  // Supabase Channel
+  late RealtimeChannel _channel;
+  final MySQLService _mysqlService = MySQLService();
+  final String _myClientId = Supabase.instance.client.auth.currentUser?.id ?? 
+      'faculty_${DateTime.now().millisecondsSinceEpoch}';
 
   // Drawing state
   List<DrawingStroke> _completedStrokes = [];
@@ -158,135 +159,65 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
   Color _selectedColor = Colors.black;
   double _strokeWidth = 2.0;
 
-  // Room and connection state
-  String? _currentRoomId;
-  String? _clientId;
+  // Background State
+  String? _backgroundImageUrl;
+  bool _isPdf = false;
+  int _currentPdfPage = 1;
+  int _totalPdfPages = 0;
+  final PdfViewerController _pdfViewerController = PdfViewerController();
   bool _isConnected = false;
-  bool _isInRoom = false;
-  int _clientsInRoom = 0;
   String _connectionStatus = 'Connecting...';
+  final GlobalKey _canvasKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
-    _currentRoomId = widget.roomId ?? 'default-room';
-    _initializeSocket();
-    _setupSocketListeners();
+    _connectSupabase();
   }
 
-  void _initializeSocket() {
-    socket = IO.io(widget.serverUrl, <String, dynamic>{
-      'transports': ['websocket'],
-      'forceNew': true,
-      'autoConnect': false,
-      'reconnection': true,
-    });
-    socket.connect();
+  void _connectSupabase() {
+    final roomId = widget.roomId ?? 'default_room';
+    
+    // Create channel
+    _channel = Supabase.instance.client.channel('room_$roomId');
+
+    // Subscribe to Broadcast events
+    _channel
+        .onBroadcast(event: 'stroke', callback: (payload) {
+          _handleRemoteStroke(payload);
+        })
+        .onBroadcast(event: 'stroke-complete', callback: (payload) {
+           _handleRemoteStrokeComplete(payload);
+        })
+        .onBroadcast(event: 'clear-board', callback: (_) {
+           setState(() {
+            _completedStrokes.clear();
+            _remoteStrokes.clear();
+            _currentStroke = null;
+          });
+        })
+        .onBroadcast(event: 'undo', callback: (_) {
+           setState(() {
+            if (_completedStrokes.isNotEmpty) {
+              _completedStrokes.removeLast();
+            }
+          });
+        })
+        .subscribe((status, error) {
+          if (status == RealtimeSubscribeStatus.subscribed) {
+            setState(() {
+              _isConnected = true;
+              _connectionStatus = 'Connected (Live)';
+            });
+          } else if (status == RealtimeSubscribeStatus.closed) {
+             setState(() {
+              _isConnected = false;
+              _connectionStatus = 'Disconnected';
+            });
+          }
+        });
   }
 
-
-  void _setupSocketListeners() {
-    socket.on('connect', (_) {
-      print('Socket connected');
-      setState(() {
-        _isConnected = true;
-        _connectionStatus = 'Connected';
-      });
-      _identifyClient();
-    });
-
-    socket.on('disconnect', (_) {
-      print('Socket disconnected');
-      setState(() {
-        _isConnected = false;
-        _isInRoom = false;
-        _connectionStatus = 'Disconnected';
-        _clientsInRoom = 0;
-      });
-    });
-
-    socket.on('connect_error', (error) {
-      print('Connection error: $error');
-      setState(() {
-        _connectionStatus = 'Connection Error';
-      });
-    });
-
-    socket.on('welcome', (data) {
-      print('Welcome received: $data');
-      setState(() {
-        _clientId = data['clientId'];
-      });
-    });
-
-    socket.on('identified', (data) {
-      print('Identified: $data');
-      if (data['success']) {
-        _joinRoom(_currentRoomId!);
-      }
-    });
-
-    socket.on('joined-room', (data) {
-      print('Joined room: $data');
-      setState(() {
-        _isInRoom = true;
-        _clientsInRoom = data['clientsInRoom'] ?? 0;
-        _connectionStatus = 'In Room: ${data['roomId']}';
-      });
-    });
-
-    socket.on('user-joined', (data) {
-      print('User joined: $data');
-      setState(() {
-        _clientsInRoom = data['clientsInRoom'] ?? _clientsInRoom;
-      });
-    });
-
-    socket.on('user-left', (data) {
-      print('User left: $data');
-      setState(() {
-        _clientsInRoom = data['clientsInRoom'] ?? _clientsInRoom;
-      });
-    });
-
-    // Drawing synchronization
-    socket.on('stroke', (data) {
-      print('Received stroke: $data');
-      _handleRemoteStroke(data);
-    });
-
-    socket.on('stroke-complete', (data) {
-      print('Stroke complete: $data');
-      _handleRemoteStrokeComplete(data);
-    });
-
-    socket.on('clear-board', (data) {
-      print('Clear board received');
-      setState(() {
-        _completedStrokes.clear();
-        _remoteStrokes.clear();
-        _currentStroke = null;
-      });
-    });
-
-    socket.on('undo', (data) {
-      print('Undo received');
-      _handleUndo();
-    });
-  }
-
-  void _identifyClient() {
-    socket.emit('identify', {
-      'type': 'creator',
-      'username': widget.username ?? 'Creator',
-    });
-  }
-
-  void _joinRoom(String roomId) {
-    socket.emit('join-room', {
-      'roomId': roomId,
-    });
-  }
 
   void _handleRemoteStroke(Map<String, dynamic> data) {
     if (!mounted) return;
@@ -296,15 +227,13 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
       final strokeId = data['strokeId'] as String;
       final senderId = data['senderId'] as String;
 
-      // Skip if it's our own stroke
-      if (senderId == _clientId) return;
+      // Skip our own strokes
+      if (senderId == _myClientId) return;
 
       setState(() {
         if (_remoteStrokes.containsKey(strokeId)) {
-          // Add point to existing remote stroke
           _remoteStrokes[strokeId]!.points.add(point);
         } else {
-          // Create new remote stroke
           _remoteStrokes[strokeId] = DrawingStroke(
             id: strokeId,
             senderId: senderId,
@@ -320,9 +249,6 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
 
   void _handleRemoteStrokeComplete(Map<String, dynamic> data) {
     final strokeId = data['strokeId'] as String;
-    print('Remote stroke completed: $strokeId');
-
-    // Move completed remote stroke to permanent storage
     if (_remoteStrokes.containsKey(strokeId)) {
       setState(() {
         _completedStrokes.add(_remoteStrokes[strokeId]!);
@@ -331,18 +257,9 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
     }
   }
 
-  void _handleUndo() {
-    setState(() {
-      if (_completedStrokes.isNotEmpty) {
-        _completedStrokes.removeLast();
-      }
-    });
-  }
-
   void _onPanStart(DragStartDetails details) {
-    if (!_isInRoom) return;
-
-    final RenderBox renderBox = context.findRenderObject() as RenderBox;
+    final RenderBox? renderBox = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null) return;
     final localPosition = renderBox.globalToLocal(details.globalPosition);
 
     final paint = Paint()
@@ -358,38 +275,41 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
       timestamp: DateTime.now().millisecondsSinceEpoch,
     );
 
-    final strokeId = '${_clientId}_${DateTime.now().millisecondsSinceEpoch}';
+    final strokeId = '${_myClientId}_${point.timestamp}'; // Unique ID
 
     setState(() {
       _currentStroke = DrawingStroke(
         id: strokeId,
-        senderId: _clientId ?? 'unknown',
+        senderId: _myClientId,
         startTime: point.timestamp,
         points: [point],
       );
     });
 
-    // Send point to server
-    socket.emit('stroke', {
-      ...point.toJson(),
-      'strokeId': strokeId,
-    });
+    // Broadcast First Point
+    _channel.sendBroadcastMessage(
+      event: 'stroke',
+      payload: {
+        ...point.toJson(),
+        'strokeId': strokeId,
+        'senderId': _myClientId,
+      },
+    );
   }
 
-  // In _CreatorCanvasState class
-
   void _onPanUpdate(DragUpdateDetails details) {
-    if (!_isInRoom || _currentStroke == null) return;
-
-    final RenderBox renderBox = context.findRenderObject() as RenderBox;
+    if (_currentStroke == null) return;
+    
+    final RenderBox? renderBox = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null) return;
     final localPosition = renderBox.globalToLocal(details.globalPosition);
 
-    // **FIX:** Reuse the paint object instead of creating a new one.
+    // Reuse existing paint info for efficiency
     final paint = _currentStroke!.points.first.paint;
 
     final point = DrawingPoint(
       point: localPosition,
-      paint: paint, // This is much more efficient
+      paint: paint,
       timestamp: DateTime.now().millisecondsSinceEpoch,
     );
 
@@ -397,25 +317,48 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
       _currentStroke!.points.add(point);
     });
 
-    socket.emit('stroke', {
-      ...point.toJson(),
-      'strokeId': _currentStroke!.id,
-    });
+     // Broadcast Update
+    _channel.sendBroadcastMessage(
+      event: 'stroke',
+      payload: {
+        ...point.toJson(),
+        'strokeId': _currentStroke!.id,
+        'senderId': _myClientId,
+      },
+    );
   }
 
-  void _onPanEnd(DragEndDetails details) {
-    if (!_isInRoom || _currentStroke == null) return;
+  Future<void> _onPanEnd(DragEndDetails details) async {
+    if (_currentStroke == null) return;
 
+    final completedStroke = _currentStroke!;
+    
     setState(() {
-      _completedStrokes.add(_currentStroke!);
-      final strokeId = _currentStroke!.id;
+      _completedStrokes.add(completedStroke);
       _currentStroke = null;
-
-      // Notify server that stroke is complete
-      socket.emit('stroke-complete', {
-        'strokeId': strokeId,
-      });
     });
+
+    // 1. Notify listeners that stroke is done (Broadcast)
+    _channel.sendBroadcastMessage(
+      event: 'stroke-complete',
+      payload: {
+        'strokeId': completedStroke.id,
+      },
+    );
+
+    // 2. Save to Database (History)
+    if (widget.roomId != null) {
+      try {
+        await Supabase.instance.client.from('lecutre_strokes').insert({
+          'lecture_id': widget.roomId,
+          'stroke_id': completedStroke.id,
+          'strokes_data': completedStroke.toJson(), // Use user's column name
+          'created_at': DateTime.now().toIso8601String(),
+        });
+      } catch (e) {
+        print('Error saving stroke to DB: $e');
+      }
+    }
   }
 
   void _clearBoard() {
@@ -424,10 +367,10 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
       _remoteStrokes.clear();
       _currentStroke = null;
     });
-
-    if (_isInRoom) {
-      socket.emit('clear-board');
-    }
+    // Broadcast Clear
+    _channel.sendBroadcastMessage(event: 'clear-board', payload: {});
+    
+    // OPTIONAL: Delete from DB if you want "Clear" to be permanent
   }
 
   void _undoAction() {
@@ -436,16 +379,144 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
         _completedStrokes.removeLast();
       }
     });
+    // Broadcast Undo
+    _channel.sendBroadcastMessage(event: 'undo', payload: {});
+  }
 
-    if (_isInRoom) {
-      socket.emit('undo');
+  // --- PUBLIC BROADCASTS ---
+  void broadcastLectureEnd() {
+    _channel.sendBroadcastMessage(event: 'lecture-ended', payload: {});
+  }
+
+  void broadcastQuiz(List<Map<String, dynamic>> quizData) {
+    _channel.sendBroadcastMessage(
+      event: 'start-quiz', 
+      payload: {'quiz': quizData}
+    );
+  }
+
+  // --- Background Logic ---
+
+  Future<void> _pickBackground() async {
+    try {
+      // List files from 'uploads' folder
+      final List<FileObject> objects = await Supabase.instance.client.storage.from('study materials').list(path: 'uploads');
+      
+      if (!mounted) return;
+
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text("Select Background"),
+          content: Container(
+            width: double.maxFinite,
+            height: 300,
+            child: objects.isEmpty 
+              ? const Center(child: Text("No files found."))
+              : ListView.builder(
+                  itemCount: objects.length,
+                  itemBuilder: (context, index) {
+                    final file = objects[index];
+                    if (file.name == '.emptyFolderPlaceholder') return const SizedBox.shrink();
+                    
+                    return ListTile(
+                      leading: Icon(
+                        file.name.toLowerCase().endsWith('.pdf') ? Icons.picture_as_pdf : Icons.image,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      title: Text(file.name),
+                      onTap: () {
+                        Navigator.pop(context);
+                        _setBackground('uploads/${file.name}'); // Add folder prefix
+                      },
+                    );
+                  },
+                ),
+          ),
+        ),
+      );
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error fetching files: $e")));
+    }
+  }
+
+  void _setBackground(String fileName) {
+    final publicUrl = Supabase.instance.client.storage.from('study materials').getPublicUrl(fileName);
+    final isPdf = fileName.toLowerCase().endsWith('.pdf');
+
+    setState(() {
+      _backgroundImageUrl = publicUrl;
+      _isPdf = isPdf;
+      _currentPdfPage = 1;
+    });
+
+    // Save image to DB for end-of-lecture quiz (if it's an image)
+    if (!isPdf && widget.roomId != null) {
+      _mysqlService.addLectureImage(widget.roomId!, publicUrl).catchError((e) {
+        debugPrint("Error saving lecture image: $e");
+      });
+    }
+
+    _broadcastBackground(publicUrl, isPdf);
+  }
+
+  void _broadcastBackground(String url, bool isPdf) {
+    // 1. Live Broadcast
+    _channel.sendBroadcastMessage(
+      event: 'background',
+      payload: {
+        'url': url,
+        'type': isPdf ? 'pdf' : 'image',
+      },
+    );
+
+    // 2. Save to History (Persistence)
+    // We save it as a special stroke with ID 'BG_<timestamp>'
+    _saveSpecialEvent('BG', {
+      'url': url,
+      'type': isPdf ? 'pdf' : 'image',
+    });
+  }
+
+  void _changePdfPage(int page) {
+    if (page < 1 || page > _totalPdfPages) return;
+    _pdfViewerController.jumpToPage(page);
+    // State update handled by _onPdfPageChanged callback
+  }
+
+  void _onPdfPageChanged(PdfPageChangedDetails details) {
+    setState(() {
+      _currentPdfPage = details.newPageNumber;
+    });
+    
+    // Broadcast Page Change
+    _channel.sendBroadcastMessage(
+      event: 'page_change',
+      payload: {'page': _currentPdfPage},
+    );
+
+     // Save Page Change to History
+     _saveSpecialEvent('PG', {'page': _currentPdfPage});
+  }
+
+  Future<void> _saveSpecialEvent(String prefix, Map<String, dynamic> data) async {
+    if (widget.roomId != null) {
+      try {
+        await Supabase.instance.client.from('lecutre_strokes').insert({
+          'lecture_id': widget.roomId,
+          'stroke_id': '${prefix}_${DateTime.now().millisecondsSinceEpoch}',
+          'strokes_data': data, 
+          'created_at': DateTime.now().toIso8601String(),
+        });
+      } catch (e) {
+        print('Error saving event: $e');
+      }
     }
   }
 
   @override
   void dispose() {
-    socket.disconnect();
-    socket.dispose();
+    Supabase.instance.client.removeChannel(_channel);
     super.dispose();
   }
 
@@ -473,44 +544,27 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
-              color: _isConnected
-                  ? (_isInRoom ? Colors.green.shade100 : Colors.orange.shade100)
-                  : Colors.red.shade100,
+              color: _isConnected ? Colors.green.shade100 : Colors.red.shade100,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
             ),
             child: Row(
               children: [
                 Icon(
-                  _isConnected
-                      ? (_isInRoom ? Icons.wifi : Icons.wifi_tethering)
-                      : Icons.wifi_off,
+                  _isConnected ? Icons.wifi : Icons.wifi_off,
                   size: 16,
-                  color: _isConnected
-                      ? (_isInRoom ? Colors.green : Colors.orange)
-                      : Colors.red,
+                  color: _isConnected ? Colors.green : Colors.red,
                 ),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _connectionStatus,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color:Colors.black),
-                  ),
+                Text(
+                  _connectionStatus,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black),
                 ),
-                if (_isInRoom) ...[
-                  const Icon(Icons.people, size: 16, color: Colors.green),
-                  const SizedBox(width: 4),
-                  Text(
-                    '$_clientsInRoom',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold,color:Colors.black),
-                  ),
-                ],
               ],
             ),
           ),
 
           // Drawing area
           Flexible(
-
             child: Container(
               width: screenWidth,
               height: cardHeight,
@@ -522,10 +576,35 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
                 borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
                 child: Stack(
                   children: [
-                    // Drawing canvas
+                    // 0. Background Layer
+                    if (_backgroundImageUrl != null)
+                      Positioned.fill(
+                        child: _isPdf
+                            ? SfPdfViewer.network(
+                                _backgroundImageUrl!,
+                                controller: _pdfViewerController,
+                                onDocumentLoaded: (details) {
+                                  setState(() {
+                                    _totalPdfPages = details.document.pages.count;
+                                  });
+                                },
+                                onPageChanged: _onPdfPageChanged,
+                              )
+                            : Image.network(
+                                _backgroundImageUrl!,
+                                fit: BoxFit.contain,
+                                loadingBuilder: (ctx, child, loadingProgress) {
+                                  if (loadingProgress == null) return child;
+                                  return const Center(child: CircularProgressIndicator());
+                                },
+                              ),
+                      ),
+
+                    // 1. Drawing canvas (Transparent bg)
                     Container(
+                      key: _canvasKey,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: _backgroundImageUrl == null ? Colors.white : Colors.transparent,
                       ),
                       child: GestureDetector(
                           onPanStart: _onPanStart,
@@ -538,32 +617,61 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
                               remoteStrokes: _remoteStrokes,
                             ),
                             size: Size(screenWidth, cardHeight),
-
                           )
-
                       ),
                     ),
 
-                    // Controls overlay
-                    // Color palette
+                    // 2. Controls overlay
                     Positioned(
                       top: 16,
                       left: 16,
                       child: _buildColorPalette(),
                     ),
-                    // Action buttons
                     Positioned(
                       top: 16,
                       right: 16,
                       child: _buildActionButtons(),
                     ),
-                    // Stroke width slider
                     Positioned(
                       bottom: 5,
                       left: 5,
                       right: 5,
                       child: _buildStrokeWidthSlider(),
                     ),
+
+                    // 3. PDF Controls
+                    if (_isPdf)
+                      Positioned(
+                        bottom: 60,
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.6),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.arrow_back_ios, color: Colors.white, size: 16),
+                                  onPressed: () => _changePdfPage(_currentPdfPage - 1),
+                                ),
+                                Text(
+                                  '$_currentPdfPage / $_totalPdfPages',
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 16),
+                                  onPressed: () => _changePdfPage(_currentPdfPage + 1),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -632,6 +740,8 @@ class _CreatorCanvasState extends State<CreatorCanvas> {
           _buildActionButton(Icons.undo, _undoAction),
           const SizedBox(height: 8),
           _buildActionButton(Icons.clear, _clearBoard),
+          const SizedBox(height: 8),
+          _buildActionButton(Icons.image, _pickBackground), // Background Button
         ],
       ),
     );

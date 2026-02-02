@@ -3,13 +3,13 @@ import 'package:flutter/material.dart';
 class StudentTile extends StatefulWidget {
   final String studentName;
   final List<String> docList; // fixed camelCase
-  final Function(bool?)? selectDoc;
+  final Function(String)? onDocTap;
 
   const StudentTile({
     super.key,
     required this.studentName,
     required this.docList,
-    required this.selectDoc,
+    required this.onDocTap,
   });
 
   @override
@@ -78,23 +78,61 @@ class _StudentTileState extends State<StudentTile> {
             // Expanded content: list of doc names
             if (_isExpanded) ...[
               const SizedBox(height: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: widget.docList.map((doc) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4.0),
-                    child: Text(
-                      "📄 $doc",
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                        color:
-                        Theme.of(context).colorScheme.inversePrimary,
+              if (widget.docList.isEmpty)
+                Text(
+                  "No files shared yet",
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontStyle: FontStyle.italic,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .inversePrimary
+                        .withOpacity(0.6),
+                  ),
+                )
+              else
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: widget.docList.map((doc) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4.0),
+                      child: InkWell(
+                        onTap: () => widget.onDocTap?.call(doc),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.all(4.0),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.description,
+                                  size: 20, color: Colors.blue),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  doc,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .inversePrimary,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.download,
+                                size: 20,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .inversePrimary
+                                    .withOpacity(0.5),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                  );
-                }).toList(),
-              ),
+                    );
+                  }).toList(),
+                ),
             ]
           ],
         ),

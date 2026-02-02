@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
+import 'dart:typed_data';
+import 'dart:convert';
 
-// Custom drawing data models
+// Custom drawing data models (Same as Creator)
 class DrawingPoint {
   final Offset point;
   final Paint paint;
@@ -102,36 +106,42 @@ class ReceiverDrawingPainter extends CustomPainter {
   void _drawStroke(Canvas canvas, DrawingStroke stroke) {
     if (stroke.points.isEmpty) return;
 
-    final path = Path();
-    final paint = stroke.points.first.paint;
-
-    // Start path
-    path.moveTo(stroke.points.first.point.dx, stroke.points.first.point.dy);
-
-    // Add points to path
-    for (int i = 1; i < stroke.points.length; i++) {
-      final point = stroke.points[i].point;
-      path.lineTo(point.dx, point.dy);
+    if (stroke.points.length == 1) {
+      final point = stroke.points.first;
+      canvas.drawCircle(point.point, point.paint.strokeWidth / 2, point.paint);
+      return;
     }
 
-    canvas.drawPath(path, paint);
+    for (int i = 0; i < stroke.points.length - 1; i++) {
+      final p1 = stroke.points[i];
+      final p2 = stroke.points[i + 1];
+      canvas.drawLine(p1.point, p2.point, p1.paint);
+    }
   }
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
 }
 
-// Receiver Canvas Widget (Read-only)
+// Receiver Canvas Widget (Read-only, Supabase)
 class ReceiverCanvas extends StatefulWidget {
   final String? roomId;
   final String? username;
+  final String? roomPin; // Added PIN
   final String serverUrl;
+  final bool animateHistory;
+  final VoidCallback? onLectureEnd;
+  final Function(List<Map<String, dynamic>>)? onQuizStart;
 
   const ReceiverCanvas({
     Key? key,
     this.roomId,
     this.username,
-    this.serverUrl = 'http://10.243.255.250:3000',
+    this.roomPin,
+    this.serverUrl = '',
+    this.animateHistory = true,
+    this.onLectureEnd,
+    this.onQuizStart,
   }) : super(key: key);
 
   @override
@@ -142,182 +152,268 @@ class _ReceiverCanvasState extends State<ReceiverCanvas>
     with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
-  late IO.Socket socket;
 
-  // Drawing state (read-only for receiver)
+  // Supabase
+  late RealtimeChannel _channel;
+  
+  // Drawing state
   List<DrawingStroke> _completedStrokes = [];
   Map<String, DrawingStroke> _remoteStrokes = {};
 
-  // Room and connection state
-  String? _currentRoomId;
-  String? _clientId;
+  // Background State
+  String? _backgroundImageUrl;
+  bool _isPdf = false;
+  int _currentPdfPage = 1;
+  final PdfViewerController _pdfViewerController = PdfViewerController();
+  
+  // AI Chalk State
+  IO.Socket? _socket;
+  Uint8List? _chalkImageBytes;
+  final String _serverIp = '10.141.192.60'; // Match Faculty BoardPlusPage
+
   bool _isConnected = false;
-  bool _isInRoom = false;
-  int _clientsInRoom = 0;
   String _connectionStatus = 'Connecting...';
 
   @override
   void initState() {
     super.initState();
-    _currentRoomId = widget.roomId ?? 'default-room';
-    _initializeSocket();
-    _setupSocketListeners();
-  }
-
-  void _initializeSocket() {
-    socket = IO.io(widget.serverUrl, <String, dynamic>{
-      'transports': ['websocket'],
-      'forceNew': true,      // 👈 ensures unique socket per widget
-      'autoConnect': false,  // 👈 connect manually
-      'reconnection': true,
-    });
-    socket.connect();
-  }
-
-
-  void _setupSocketListeners() {
-    socket.on('connect', (_) {
-      print('Socket connected');
-      setState(() {
-        _isConnected = true;
-        _connectionStatus = 'Connected';
-      });
-      _identifyClient();
-    });
-
-    socket.on('disconnect', (_) {
-      print('Socket disconnected');
-      setState(() {
-        _isConnected = false;
-        _isInRoom = false;
-        _connectionStatus = 'Disconnected';
-        _clientsInRoom = 0;
-      });
-    });
-
-    socket.on('connect_error', (error) {
-      print('Connection error: $error');
-      setState(() {
-        _connectionStatus = 'Connection Error';
-      });
-    });
-
-    socket.on('welcome', (data) {
-      print('Welcome received: $data');
-      setState(() {
-        _clientId = data['clientId'];
-      });
-    });
-
-    socket.on('identified', (data) {
-      print('Identified: $data');
-      if (data['success']) {
-        _joinRoom(_currentRoomId!);
-      }
-    });
-    socket.on('stroke', (data) {
-      print('Received stroke JSON: $data');
-      _handleRemoteStroke(data);
-    });
-
-    socket.on('stroke-complete', (data) {
-      print('Received stroke-complete JSON: $data');
-      _handleRemoteStrokeComplete(data);
-    });
-
-
-    socket.on('joined-room', (data) {
-      print('Joined room: $data');
-      setState(() {
-        _isInRoom = true;
-        _clientsInRoom = data['clientsInRoom'] ?? 0;
-        _connectionStatus = 'In Room: ${data['roomId']} (Viewer)';
-      });
-    });
-
-    socket.on('user-joined', (data) {
-      print('User joined: $data');
-      setState(() {
-        _clientsInRoom = data['clientsInRoom'] ?? _clientsInRoom;
-      });
-    });
-
-    socket.on('user-left', (data) {
-      print('User left: $data');
-      setState(() {
-        _clientsInRoom = data['clientsInRoom'] ?? _clientsInRoom;
-      });
-    });
-
-    // Drawing synchronization (receive only)
-    socket.on('stroke', (data) {
-      print('Received stroke: $data');
-      _handleRemoteStroke(data);
-    });
-
-    socket.on('stroke-complete', (data) {
-      print('Stroke complete: $data');
-      _handleRemoteStrokeComplete(data);
-    });
-
-    socket.on('clear-board', (data) {
-      print('Clear board received');
-      setState(() {
-        _completedStrokes.clear();
-        _remoteStrokes.clear();
-      });
-    });
-
-    socket.on('undo', (data) {
-      print('Undo received');
-      _handleUndo();
-    });
-
-    // Request current board state when joining
-    socket.on('board-state', (data) {
-      print('Board state received: $data');
-      _handleBoardState(data);
-    });
-  }
-
-  void _identifyClient() {
-    socket.emit('identify', {
-      'type': 'receiver',
-      'username': widget.username ?? 'Viewer',
-    });
-  }
-
-  void _joinRoom(String roomId) {
-    socket.emit('join-room', {
-      'roomId': roomId,
-    });
-
-    // Request current board state
-    socket.emit('request-board-state');
-  }
-
-  void _handleBoardState(Map<String, dynamic> data) {
-    try {
-      final strokes = data['strokes'] as List?;
-      if (strokes != null) {
-        setState(() {
-          _completedStrokes = strokes
-              .map((strokeData) => DrawingStroke.fromJson(strokeData as Map<String, dynamic>))
-              .toList();
-        });
-      }
-    } catch (e) {
-      print('Error handling board state: $e');
+    _fetchHistory();
+    _connectSupabase();
+    
+    // Only connect to AI server if we have a PIN (live AI session)
+    if (widget.roomPin != null) {
+      _connectSocket();
     }
   }
+
+  void _connectSocket() {
+    _socket = IO.io('http://$_serverIp:5000', <String, dynamic>{
+      'transports': ['websocket'],
+      'autoConnect': true,
+    });
+
+    _socket!.onConnect((_) {
+       debugPrint('Connected to Chalk AI Server');
+       if (widget.roomPin != null) {
+         _socket!.emit('join_chalk_room', {'room': widget.roomPin});
+         debugPrint('Joining Chalk Room: ${widget.roomPin}');
+       }
+    });
+    
+    _socket!.on('connect_error', (err) => debugPrint('Chalk AI Connect Error: $err'));
+    _socket!.on('connect_timeout', (_) => debugPrint('Chalk AI Connect Timeout'));
+    _socket!.on('error', (err) => debugPrint('Chalk AI Socket Error: $err'));
+    
+    _socket!.on('chalk_update', (data) {
+      if (!mounted) return;
+      if (data['image'] != null) {
+        debugPrint('Received chalk_update (size: ${data['image'].length})');
+        setState(() {
+          _chalkImageBytes = base64Decode(data['image']);
+        });
+      }
+    });
+
+    _socket!.onDisconnect((_) => debugPrint('Disconnected from Chalk AI Server'));
+  }
+
+  // 1. Fetch persistent history from DB
+  Future<void> _fetchHistory() async {
+    final roomId = widget.roomId;
+    if (roomId == null) return;
+
+    try {
+      final response = await Supabase.instance.client
+          .from('lecutre_strokes')
+          .select('stroke_id, strokes_data') 
+          .eq('lecture_id', roomId)
+          .order('created_at', ascending: true);
+
+      final List<DrawingStroke> strokes = [];
+      String? bgUrl;
+      bool isPdf = false;
+      int page = 1;
+
+      for (final row in response as List) {
+        final id = row['stroke_id'] as String;
+        final data = row['strokes_data'] as Map<String, dynamic>;
+
+        if (id.startsWith('BG_')) {
+          bgUrl = data['url'];
+          isPdf = data['type'] == 'pdf';
+        } else if (id.startsWith('PG_')) {
+          page = data['page'];
+        } else {
+          try {
+             strokes.add(DrawingStroke.fromJson(data));
+          } catch (e) {
+            // Ignore malformed strokes
+          }
+        }
+      }
+
+      if (mounted) {
+        // Set background first
+        setState(() {
+          if (bgUrl != null) {
+            _backgroundImageUrl = bgUrl;
+            _isPdf = isPdf;
+            _currentPdfPage = page;
+            if (_isPdf && page > 1) {
+              Future.delayed(const Duration(milliseconds: 500), () {
+                 _pdfViewerController.jumpToPage(page);
+              });
+            }
+          }
+        });
+
+        // Now handle history: either animate it or show it instantly
+        if (strokes.isNotEmpty) {
+          if (!widget.animateHistory) {
+            // LIVE MODE: Show everything immediately
+            setState(() {
+              _completedStrokes.addAll(strokes);
+            });
+            return;
+          }
+
+          // PLAYBACK MODE: Animate the strokes using original timing
+          // Find the absolute start time of the lecture (first point of first stroke)
+          int? absoluteStart;
+          for (var s in strokes) {
+            if (s.points.isNotEmpty) {
+              absoluteStart = s.points.first.timestamp;
+              break;
+            }
+          }
+
+          if (absoluteStart != null) {
+            final DateTime sessionStart = DateTime.now();
+
+            for (final stroke in strokes) {
+              if (!mounted) return;
+
+              // Create a new empty stroke for remote playback
+              final playbackStroke = DrawingStroke(
+                id: stroke.id,
+                senderId: stroke.senderId,
+                startTime: stroke.startTime,
+                points: [],
+              );
+
+              setState(() {
+                _remoteStrokes[stroke.id] = playbackStroke;
+              });
+
+              for (final point in stroke.points) {
+                if (!mounted) return;
+
+                // Use original timing relative to the session start
+                int elapsedReal = point.timestamp - absoluteStart;
+                int elapsedNow = DateTime.now().difference(sessionStart).inMilliseconds;
+                
+                int waitTime = elapsedReal - elapsedNow;
+                
+                // Cap extremely long gaps (e.g. breaks) at 2 seconds for better UX
+                if (waitTime > 2000) waitTime = 2000;
+                
+                if (waitTime > 0) {
+                  await Future.delayed(Duration(milliseconds: waitTime));
+                }
+
+                if (!mounted) return;
+                setState(() {
+                  playbackStroke.points.add(point);
+                });
+              }
+
+              // Move to completed strokes
+              if (!mounted) return;
+              setState(() {
+                _completedStrokes.add(playbackStroke);
+                _remoteStrokes.remove(stroke.id);
+              });
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Error fetching history: $e');
+    }
+  }
+
+  // 2. Connect to Realtime for live updates
+  void _connectSupabase() {
+    final roomId = widget.roomId ?? 'default_room';
+
+    _channel = Supabase.instance.client.channel('room_$roomId');
+
+    _channel
+        .onBroadcast(event: 'stroke', callback: (payload) {
+           _handleRemoteStroke(payload);
+        })
+        .onBroadcast(event: 'stroke-complete', callback: (payload) {
+           _handleRemoteStrokeComplete(payload);
+        })
+        .onBroadcast(event: 'clear-board', callback: (_) {
+           setState(() {
+            _completedStrokes.clear();
+            _remoteStrokes.clear();
+          });
+        })
+        .onBroadcast(event: 'undo', callback: (_) {
+           setState(() {
+            if (_completedStrokes.isNotEmpty) {
+              _completedStrokes.removeLast();
+            }
+          });
+        })
+        .onBroadcast(event: 'background', callback: (payload) {
+           setState(() {
+             _backgroundImageUrl = payload['url'];
+             _isPdf = payload['type'] == 'pdf';
+             _currentPdfPage = 1;
+           });
+        })
+        .onBroadcast(event: 'page_change', callback: (payload) {
+           final page = payload['page'] as int;
+           setState(() {
+             _currentPdfPage = page;
+           });
+           _pdfViewerController.jumpToPage(page);
+        })
+        .onBroadcast(event: 'lecture-ended', callback: (_) {
+            if (widget.onLectureEnd != null) {
+              widget.onLectureEnd!();
+            }
+         })
+        .onBroadcast(event: 'start-quiz', callback: (payload) {
+            if (widget.onQuizStart != null && payload['quiz'] != null) {
+              final List<Map<String, dynamic>> quiz = List<Map<String, dynamic>>.from(payload['quiz']);
+              widget.onQuizStart!(quiz);
+            }
+         })
+        .subscribe((status, error) {
+          if (status == RealtimeSubscribeStatus.subscribed) {
+            setState(() {
+              _isConnected = true;
+              _connectionStatus = 'Live (Viewer)';
+            });
+          } else if (status == RealtimeSubscribeStatus.closed) {
+             setState(() {
+              _isConnected = false;
+              _connectionStatus = 'Disconnected';
+            });
+          }
+        });
+  }
+
 
   void _handleRemoteStroke(Map<String, dynamic> data) {
     if (!mounted) return;
 
     try {
-      // The point is probably nested inside "point"
-      final pointJson = data['point'] ?? data;
-      final point = DrawingPoint.fromJson(pointJson as Map<String, dynamic>);
+      final point = DrawingPoint.fromJson(data);
       final strokeId = data['strokeId'] as String;
       final senderId = data['senderId'] as String;
 
@@ -341,22 +437,12 @@ class _ReceiverCanvasState extends State<ReceiverCanvas>
 
   void _handleRemoteStrokeComplete(Map<String, dynamic> data) {
     try {
-      if (data.containsKey('stroke')) {
-        // Full stroke object
-        final stroke = DrawingStroke.fromJson(data['stroke']);
+      final strokeId = data['strokeId'] as String;
+      if (_remoteStrokes.containsKey(strokeId)) {
         setState(() {
-          _completedStrokes.add(stroke);
-          _remoteStrokes.remove(stroke.id);
+          _completedStrokes.add(_remoteStrokes[strokeId]!);
+          _remoteStrokes.remove(strokeId);
         });
-      } else {
-        // Only strokeId
-        final strokeId = data['strokeId'] as String;
-        if (_remoteStrokes.containsKey(strokeId)) {
-          setState(() {
-            _completedStrokes.add(_remoteStrokes[strokeId]!);
-            _remoteStrokes.remove(strokeId);
-          });
-        }
       }
     } catch (e) {
       print('Error handling stroke complete: $e');
@@ -364,18 +450,10 @@ class _ReceiverCanvasState extends State<ReceiverCanvas>
   }
 
 
-  void _handleUndo() {
-    setState(() {
-      if (_completedStrokes.isNotEmpty) {
-        _completedStrokes.removeLast();
-      }
-    });
-  }
-
   @override
   void dispose() {
-    socket.disconnect();
-    socket.dispose();
+    Supabase.instance.client.removeChannel(_channel);
+    _socket?.dispose();
     super.dispose();
   }
 
@@ -404,37 +482,21 @@ class _ReceiverCanvasState extends State<ReceiverCanvas>
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
-              color: _isConnected
-                  ? (_isInRoom ? Colors.blue.shade100 : Colors.orange.shade100)
-                  : Colors.red.shade100,
+              color: _isConnected ? Colors.blue.shade100 : Colors.red.shade100,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
             ),
             child: Row(
               children: [
                 Icon(
-                  _isConnected
-                      ? (_isInRoom ? Icons.visibility : Icons.wifi_tethering)
-                      : Icons.wifi_off,
+                  _isConnected ? Icons.visibility : Icons.visibility_off,
                   size: 16,
-                  color: _isConnected
-                      ? (_isInRoom ? Colors.blue : Colors.orange)
-                      : Colors.red,
+                  color: _isConnected ? Colors.blue : Colors.red,
                 ),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _connectionStatus,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                  ),
+                Text(
+                  _connectionStatus,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                 ),
-                if (_isInRoom) ...[
-                  const Icon(Icons.people, size: 16, color: Colors.blue),
-                  const SizedBox(width: 4),
-                  Text(
-                    '$_clientsInRoom',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                  ),
-                ],
               ],
             ),
           ),
@@ -445,7 +507,7 @@ class _ReceiverCanvasState extends State<ReceiverCanvas>
               width: screenWidth,
               height: cardHeight,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: widget.roomPin != null ? Colors.black : Colors.white, 
                 border: Border.all(color: Colors.grey.shade300),
                 borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
               ),
@@ -453,15 +515,52 @@ class _ReceiverCanvasState extends State<ReceiverCanvas>
                 borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
                 child: Stack(
                   children: [
-                    // Drawing canvas (no gesture detection - read-only)
+                    // 0. Background Layer
+                    if (_backgroundImageUrl != null)
+                      Positioned.fill(
+                        child: _isPdf
+                            ? SfPdfViewer.network(
+                                _backgroundImageUrl!,
+                                controller: _pdfViewerController,
+                                canShowScrollHead: false,
+                                canShowScrollStatus: false,
+                                enableDoubleTapZooming: false,
+                                enableTextSelection: false,
+                                interactionMode: PdfInteractionMode.pan,
+                              )
+                            : Image.network(
+                                _backgroundImageUrl!,
+                                fit: BoxFit.contain,
+                                loadingBuilder: (ctx, child, loadingProgress) {
+                                  if (loadingProgress == null) return child;
+                                  return const Center(child: CircularProgressIndicator());
+                                },
+                              ),
+                      ),
+                      
+                    // 1. Drawing canvas
                     CustomPaint(
                       painter: ReceiverDrawingPainter(
                         strokes: _completedStrokes,
                         remoteStrokes: _remoteStrokes,
                       ),
                       size: Size(screenWidth, cardHeight),
-
                     ),
+
+                    // 2. AI Chalk Layer (Physical Board Detection)
+                    if (_chalkImageBytes != null)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: Opacity(
+                            opacity: 0.9,
+                            child: Image.memory(
+                              _chalkImageBytes!,
+                              gaplessPlayback: true, // PREVENT WHITE FLASHING
+                              fit: BoxFit.fill, // Server sends warped rectangle, so fill the board area
+                            ),
+                          ),
+                        ),
+                      ),
 
                     // Viewer indicator overlay
                     Positioned(
@@ -481,9 +580,9 @@ class _ReceiverCanvasState extends State<ReceiverCanvas>
                         ),
                       ),
                     ),
-
+                    
                     // Connection status overlay (when not connected)
-                    if (!_isConnected || !_isInRoom)
+                    if (!_isConnected)
                       Container(
                         width: screenWidth,
                         height: cardHeight,
@@ -499,24 +598,16 @@ class _ReceiverCanvasState extends State<ReceiverCanvas>
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
-                                  _isConnected ? Icons.hourglass_empty : Icons.wifi_off,
+                                  Icons.hourglass_empty,
                                   size: 48,
                                   color: Colors.grey,
                                 ),
                                 const SizedBox(height: 12),
                                 Text(
-                                  _isConnected ? 'Joining Room...' : 'Connecting...',
+                                  'Connecting...',
                                   style: const TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  _connectionStatus,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.grey,
                                   ),
                                 ),
                               ],

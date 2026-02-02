@@ -5,17 +5,21 @@ import 'dialogbox.dart';
 import 'joinDialogbox.dart';
 
 class HomeCard extends StatelessWidget {
+  final String recordedLabel;
   final VoidCallback? onTapRecorded;
   final VoidCallback? onTapNewRoom;
   final VoidCallback? onTapJoinRoom;
   final VoidCallback? onTapCourses;
+  final VoidCallback? onTapBoardPlus;
 
   const HomeCard({
     Key? key,
+    this.recordedLabel = 'Download',
     this.onTapRecorded,
     this.onTapJoinRoom,
     this.onTapNewRoom,
     this.onTapCourses,
+    this.onTapBoardPlus,
   }) : super(key: key);
 
   @override
@@ -31,7 +35,7 @@ class HomeCard extends StatelessWidget {
         padding: const EdgeInsets.all(16.0),
         child: Row(
           children: [
-            // Download button
+            // Download/Upload button
             if (onTapRecorded != null)
               Expanded(
                 child: _buildButton(
@@ -40,7 +44,7 @@ class HomeCard extends StatelessWidget {
                   child: _buttonContent(
                     context,
                     icon: 'assets/images/workplace.png',
-                    label: 'Download',
+                    label: recordedLabel,
                   ),
                 ),
               ),
@@ -86,6 +90,21 @@ class HomeCard extends StatelessWidget {
                     context,
                     icon: 'assets/images/courses.png',
                     label: 'Courses',
+                  ),
+                ),
+              ),
+            if (onTapCourses != null && onTapBoardPlus != null) const SizedBox(width: 16.0),
+
+            // Board Plus button
+            if (onTapBoardPlus != null)
+              Expanded(
+                child: _buildButton(
+                  context: context,
+                  onTap: onTapBoardPlus,
+                  child: _buttonContent(
+                    context,
+                    icon: 'assets/images/classroom.png',
+                    label: 'Board Plus',
                   ),
                 ),
               ),

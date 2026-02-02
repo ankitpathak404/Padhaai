@@ -18,4 +18,24 @@ ThemeData lightMode = ThemeData(
     foregroundColor: Color(0xFF1A1A1A),
     elevation: 0,
   ),
+  datePickerTheme: DatePickerThemeData(
+    cancelButtonStyle: ButtonStyle(
+      foregroundColor: WidgetStateProperty.all(Colors.white),
+      backgroundColor: WidgetStateProperty.all(Color(0xFF1A1A1A)),
+    ),
+    confirmButtonStyle: ButtonStyle(
+      foregroundColor: WidgetStateProperty.all(Colors.white),
+      backgroundColor: WidgetStateProperty.all(Color(0xFF1A1A1A)),
+    ),
+  ),
+  timePickerTheme: TimePickerThemeData(
+    cancelButtonStyle: ButtonStyle(
+      foregroundColor: WidgetStateProperty.all(Colors.white),
+      backgroundColor: WidgetStateProperty.all(Color(0xFF1A1A1A)),
+    ),
+    confirmButtonStyle: ButtonStyle(
+      foregroundColor: WidgetStateProperty.all(Colors.white),
+      backgroundColor: WidgetStateProperty.all(Color(0xFF1A1A1A)),
+    ),
+  ),
 );

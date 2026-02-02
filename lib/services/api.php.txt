@@ -1,0 +1,310 @@
+<?php
+header("Access-Control-Allow-Origin: *");
+header("Content-Type: application/json; charset=UTF-8");
+header("Access-Control-Allow-Methods: POST, GET, OPTIONS");
+header("Access-Control-Allow-Headers: Content-Type, Access-Control-Allow-Headers, Authorization, X-Requested-With");
+
+$servername = "localhost";
+$username = "root";
+$password = "";
+$dbname = "dbms";
+
+$conn = new mysqli($servername, $username, $password, $dbname);
+
+if ($conn->connect_error) {
+    die(json_encode(["error" => "Connection failed: " . $conn->connect_error]));
+}
+
+// Support CORS preflight
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    http_response_code(200);
+    exit();
+}
+
+$action = $_GET['action'] ?? $_POST['action'] ?? '';
+
+// --- REGISTRATION & LOGIN ---
+
+if ($action == 'registerStudent') {
+    $name = $_POST['name'] ?? '';
+    $email = $_POST['email'] ?? '';
+    $phone = $_POST['phone'] ?? '';
+    $password = $_POST['password'] ?? '';
+    $cgpa = $_POST['cgpa'] ?? null;
+    $semester = $_POST['semester'] ?? null;
+    $student_id = $_POST['student_id'] ?? uniqid('STU_'); 
+    $password_hash = password_hash($password, PASSWORD_DEFAULT);
+
+    $sql = "INSERT INTO students (student_id, name, email, phone, password_hash, cgpa, semester) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("ssssssi", $student_id, $name, $email, $phone, $password_hash, $cgpa, $semester);
+    
+    if ($stmt->execute()) {
+        echo json_encode(["status" => "student_registered", "student_id" => $student_id]);
+    } else {
+        echo json_encode(["error" => $stmt->error]);
+    }
+
+} elseif ($action == 'registerFaculty') {
+    $name = $_POST['faculty_name'] ?? '';
+    $email = $_POST['email'] ?? '';
+    $phone = $_POST['phone'] ?? null;
+    $qualification = $_POST['qualification'] ?? null;
+    $experience = $_POST['experience_years'] ?? null;
+    $specialization = $_POST['specialization'] ?? null;
+    $password = $_POST['password'] ?? '';
+    $password_hash = password_hash($password, PASSWORD_DEFAULT);
+
+    $sql = "INSERT INTO faculty (faculty_name, email, phone, qualification, experience_years, specialization, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("ssssiss", $name, $email, $phone, $qualification, $experience, $specialization, $password_hash);
+
+    if ($stmt->execute()) {
+        echo json_encode(["status" => "faculty_registered", "faculty_id" => $conn->insert_id]);
+    } else {
+        echo json_encode(["error" => $stmt->error]);
+    }
+
+} elseif ($action == 'login') {
+    $email = $_POST['email'] ?? '';
+    $password = $_POST['password'] ?? '';
+    $type = $_POST['type'] ?? 'student';
+
+    $table = ($type == 'faculty') ? 'faculty' : 'students';
+    $id_col = ($type == 'faculty') ? 'faculty_id' : 'student_id';
+
+    $name_col = ($type == 'faculty') ? 'faculty_name' : 'name';
+    $sql = "SELECT $id_col, $name_col, password_hash FROM $table WHERE email = ?";
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("s", $email);
+    $stmt->execute();
+    $result = $stmt->get_result();
+
+    if ($row = $result->fetch_assoc()) {
+        if (password_verify($password, $row['password_hash'])) {
+            echo json_encode([
+                "success" => "Login successful", 
+                "id" => (string)$row[$id_col], 
+                "name" => $row[$name_col],
+                "type" => $type
+            ]);
+        } else {
+            echo json_encode(["error" => "Invalid password"]);
+        }
+    } else {
+        echo json_encode(["error" => "User not found"]);
+    }
+
+// --- COURSES ---
+
+} elseif ($action == 'fetchCourses') {
+    $result = $conn->query("SELECT * FROM courses");
+    echo json_encode($result->fetch_all(MYSQLI_ASSOC));
+
+} elseif ($action == 'fetchFacultyCourses') {
+    $faculty_id = $_GET['faculty_id'] ?? '';
+    $stmt = $conn->prepare("SELECT * FROM courses WHERE faculty_id = ?");
+    $stmt->bind_param("s", $faculty_id);
+    $stmt->execute();
+    echo json_encode($stmt->get_result()->fetch_all(MYSQLI_ASSOC));
+
+} elseif ($action == 'addCourse') {
+    $id = $_POST['course_id'];
+    $name = $_POST['course_name'];
+    $duration = $_POST['course_duration'];
+    $f_id = $_POST['faculty_id'] ?? null;
+    $stmt = $conn->prepare("INSERT INTO courses (course_id, course_name, course_duration, faculty_id) VALUES (?, ?, ?, ?)");
+    $stmt->bind_param("ssss", $id, $name, $duration, $f_id);
+    echo json_encode($stmt->execute() ? ["success" => true] : ["error" => $stmt->error]);
+
+} elseif ($action == 'fetchEnrolledCourses') {
+    $student_id = $_GET['student_id'] ?? '';
+    $sql = "SELECT c.* FROM courses c 
+            JOIN student_courses sc ON c.course_id = sc.course_id 
+            WHERE sc.student_id = ?";
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("s", $student_id);
+    $stmt->execute();
+    echo json_encode($stmt->get_result()->fetch_all(MYSQLI_ASSOC));
+
+} elseif ($action == 'isCourseValid') {
+    $course_id = $_GET['course_id'] ?? '';
+    $stmt = $conn->prepare("SELECT 1 FROM courses WHERE course_id = ?");
+    $stmt->bind_param("s", $course_id);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    echo json_encode(["valid" => $result->num_rows > 0]);
+
+} elseif ($action == 'joinCourse') {
+    $student_id = $_POST['student_id'] ?? '';
+    $course_id = $_POST['course_id'] ?? '';
+    $check = $conn->prepare("SELECT 1 FROM student_courses WHERE student_id = ? AND course_id = ?");
+    $check->bind_param("ss", $student_id, $course_id);
+    $check->execute();
+    if ($check->get_result()->num_rows > 0) {
+        echo json_encode(["error" => "Already enrolled in this course"]);
+    } else {
+        $stmt = $conn->prepare("INSERT INTO student_courses (student_id, course_id) VALUES (?, ?)");
+        $stmt->bind_param("ss", $student_id, $course_id);
+        echo json_encode($stmt->execute() ? ["success" => true] : ["error" => $stmt->error]);
+    }
+
+// --- LECTURES ---
+
+} elseif ($action == 'fetchFacultyLectures') {
+    $faculty_id = $_GET['faculty_id'] ?? '';
+    $sql = "SELECT l.* FROM lectures l 
+            JOIN courses c ON l.course_id = c.course_id 
+            WHERE c.faculty_id = ?";
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("s", $faculty_id);
+    $stmt->execute();
+    echo json_encode($stmt->get_result()->fetch_all(MYSQLI_ASSOC));
+
+} elseif ($action == 'fetchStudentLectures') {
+    $student_id = $_GET['student_id'] ?? '';
+    // Show:
+    // 1. Live lectures (mode 1)
+    // 2. Ended Live lectures (mode 2)
+    // 3. Recorded lectures (mode 0) that are 'after_end' AND finished
+    // 4. Recorded lectures (mode 0) that are 'scheduled' AND time passed
+    $sql = "SELECT l.* FROM lectures l 
+            JOIN student_courses e ON l.course_id = e.course_id 
+            WHERE e.student_id = ? 
+            AND (
+                l.mode = 1 
+                OR l.mode = 2
+                OR (l.mode = 0 AND l.upload_option = 'after_end' AND l.is_ended = 1)
+                OR (l.mode = 0 AND l.upload_option = 'scheduled' AND l.scheduled_time <= NOW())
+                OR (l.mode = 0 AND l.upload_option IS NULL)
+            )
+            ORDER BY l.date DESC, l.scheduled_time DESC";
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("s", $student_id);
+    $stmt->execute();
+    echo json_encode($stmt->get_result()->fetch_all(MYSQLI_ASSOC));
+
+} elseif ($action == 'addLectureImage') {
+    $lecture_id = $_POST['lecture_id'] ?? '';
+    $image_url = $_POST['image_url'] ?? '';
+    
+    // Check if image already exists for this lecture to avoid duplicates
+    $check_sql = "SELECT id FROM lecture_images WHERE lecture_id = ? AND image_url = ?";
+    $check_stmt = $conn->prepare($check_sql);
+    if (!$check_stmt) {
+        die(json_encode(["error" => "Table 'lecture_images' missing or SQL error: " . $conn->error]));
+    }
+    $check_stmt->bind_param("ss", $lecture_id, $image_url);
+    $check_stmt->execute();
+    if ($check_stmt->get_result()->num_rows == 0) {
+        $sql = "INSERT INTO lecture_images (lecture_id, image_url) VALUES (?, ?)";
+        $stmt = $conn->prepare($sql);
+        if (!$stmt) {
+            die(json_encode(["error" => $conn->error]));
+        }
+        $stmt->bind_param("ss", $lecture_id, $image_url);
+        if ($stmt->execute()) {
+            echo json_encode(["status" => "success"]);
+        } else {
+            echo json_encode(["error" => $stmt->error]);
+        }
+    } else {
+        echo json_encode(["status" => "exists"]);
+    }
+
+} elseif ($action == 'fetchLectureImages') {
+    $lecture_id = $_GET['lecture_id'] ?? '';
+    $sql = "SELECT image_url FROM lecture_images WHERE lecture_id = ?";
+    $stmt = $conn->prepare($sql);
+    if (!$stmt) {
+        die(json_encode(["error" => "Table 'lecture_images' missing or SQL error: " . $conn->error]));
+    }
+    $stmt->bind_param("s", $lecture_id);
+    $stmt->execute();
+    echo json_encode($stmt->get_result()->fetch_all(MYSQLI_ASSOC));
+
+} elseif ($action == 'addLecture') {
+    $l_id = $_POST['lecture_id'] ?? '';
+    $date = $_POST['date'] ?? '';
+    $f_name = $_POST['faculty_name'] ?? '';
+    $mode = $_POST['mode'] ?? '0';
+    $c_id = $_POST['course_id'] ?? '';
+    $l_name = $_POST['lecture_name'] ?? '';
+    $u_opt = $_POST['upload_option'] ?? 'after_end';
+    $s_time = $_POST['scheduled_time'] ?? null;
+
+    if (empty($l_id)) {
+        die(json_encode(["error" => "Missing lecture_id"]));
+    }
+
+    $stmt = $conn->prepare("INSERT INTO lectures (lecture_id, lecture_name, date, faculty_name, mode, course_id, upload_option, scheduled_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    $stmt->bind_param("ssssssss", $l_id, $l_name, $date, $f_name, $mode, $c_id, $u_opt, $s_time);
+    echo json_encode($stmt->execute() ? ["success" => true] : ["error" => $stmt->error]);
+
+} elseif ($action == 'endLecture') {
+    $lecture_id = $_POST['lecture_id'] ?? '';
+    // Always mark as ended
+    // Only change mode to 2 (Over) if it was Live (mode 1)
+    $sql = "UPDATE lectures SET is_ended = 1, mode = CASE WHEN mode = 1 THEN 2 ELSE mode END WHERE lecture_id = ?";
+    $stmt = $conn->prepare($sql);
+    if (!$stmt) {
+        die(json_encode(["error" => "Column 'is_ended' might be missing: " . $conn->error]));
+    }
+    $stmt->bind_param("s", $lecture_id);
+    
+    if ($stmt->execute()) {
+        echo json_encode(["status" => "success"]);
+    } else {
+        echo json_encode(["error" => $stmt->error]);
+    }
+// --- ATTENDANCE TRACKING ---
+
+} elseif ($action == 'logAttendanceJoin') {
+    $l_id = $_POST['lecture_id'];
+    $s_id = $_POST['student_id'];
+    // Record the join time
+    $stmt = $conn->prepare("INSERT INTO lecture_attendance (lecture_id, student_id, join_time) VALUES (?, ?, CURRENT_TIMESTAMP)");
+    $stmt->bind_param("ss", $l_id, $s_id);
+    echo json_encode($stmt->execute() ? ["success" => true, "id" => $conn->insert_id] : ["error" => $stmt->error]);
+
+} elseif ($action == 'logAttendanceLeave') {
+    $attendance_id = $_POST['attendance_id'];
+    // Change MINUTE to SECOND for better resolution during testing
+    $sql = "UPDATE lecture_attendance 
+            SET leave_time = CURRENT_TIMESTAMP, 
+                duration_minutes = TIMESTAMPDIFF(SECOND, join_time, CURRENT_TIMESTAMP) 
+            WHERE attendance_id = ?";
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("i", $attendance_id);
+    echo json_encode($stmt->execute() ? ["success" => true] : ["error" => $stmt->error]);
+    
+} elseif ($action == 'updateQuizScore') {
+    $attendance_id = $_POST['attendance_id'] ?? '';
+    $score = $_POST['score'] ?? 0;
+    $total = $_POST['total_questions'] ?? 0;
+    
+    $sql = "UPDATE lecture_attendance SET quiz_score = ?, total_questions = ? WHERE attendance_id = ?";
+    $stmt = $conn->prepare($sql);
+    if (!$stmt) {
+        die(json_encode(["error" => "Column 'quiz_score' might be missing: " . $conn->error]));
+    }
+    $stmt->bind_param("iii", $score, $total, $attendance_id);
+    echo json_encode($stmt->execute() ? ["success" => true] : ["error" => $stmt->error]);
+
+} elseif ($action == 'fetchAttendanceReport') {
+    $lecture_id = $_GET['lecture_id'];
+    $sql = "SELECT a.attendance_id, a.lecture_id, a.student_id, a.join_time, a.leave_time, a.duration_minutes, a.quiz_score, a.total_questions, s.name, s.email 
+            FROM lecture_attendance a 
+            JOIN students s ON a.student_id = s.student_id 
+            WHERE a.lecture_id = ?";
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("s", $lecture_id);
+    $stmt->execute();
+    echo json_encode($stmt->get_result()->fetch_all(MYSQLI_ASSOC));
+    
+} else {
+    echo json_encode(["error" => "Invalid action: " . $action]);
+}
+
+$conn->close();
+?>

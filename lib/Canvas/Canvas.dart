@@ -157,6 +157,7 @@ class _SyncDrawingCardState extends State<SyncDrawingCard> {
   bool _isInRoom = false;
   int _clientsInRoom = 0;
   String _connectionStatus = 'Connecting...';
+  final GlobalKey _canvasKey = GlobalKey();
 
   @override
   void initState() {
@@ -312,7 +313,8 @@ class _SyncDrawingCardState extends State<SyncDrawingCard> {
   void _onPanStart(DragStartDetails details) {
     if (!isDrawingEnabled || !_isInRoom) return;
 
-    final RenderBox renderBox = context.findRenderObject() as RenderBox;
+    final RenderBox? renderBox = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null) return;
     final localPosition = renderBox.globalToLocal(details.globalPosition);
 
     final paint = Paint()
@@ -349,7 +351,8 @@ class _SyncDrawingCardState extends State<SyncDrawingCard> {
   void _onPanUpdate(DragUpdateDetails details) {
     if (!isDrawingEnabled || !_isInRoom || _currentStroke == null) return;
 
-    final RenderBox renderBox = context.findRenderObject() as RenderBox;
+    final RenderBox? renderBox = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null) return;
     final localPosition = renderBox.globalToLocal(details.globalPosition);
 
     final paint = Paint()
@@ -498,6 +501,7 @@ class _SyncDrawingCardState extends State<SyncDrawingCard> {
                       onPanUpdate: _onPanUpdate,
                       onPanEnd: _onPanEnd,
                       child: CustomPaint(
+                        key: _canvasKey,
                         painter: DrawingPainter(
                           strokes: _completedStrokes,
                           currentStroke: _currentStroke,

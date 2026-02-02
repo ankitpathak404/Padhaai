@@ -8,6 +8,9 @@ import 'package:sihapp/components/MessageCard.dart';
 import '../Canvas/CreatorCanvas.dart';
 import '../Canvas/ReceiverCanvas.dart';
 import '../components/MessagesModel.dart';
+import '../services/mysql_service.dart';
+import '../services/mistral_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 class NewClassroomPage extends StatefulWidget {
   final String roomId;
   final String username;
@@ -25,6 +28,87 @@ class NewClassroomPage extends StatefulWidget {
 }
 
 class _ClassroomPageState extends State<NewClassroomPage> with SingleTickerProviderStateMixin {
+
+  final MySQLService _mysqlService = MySQLService();
+  final MistralService _mistralService = MistralService();
+  final GlobalKey<dynamic> _canvasKey = GlobalKey();
+
+  Future<void> _endLecture() async {
+    // Show confirmation dialog
+    bool? confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text("End Lecture?"),
+        content: const Text("This will mark the lecture as completed and stop the session."),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text("Cancel"),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text("End"),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      try {
+        // 1. Show loading/processing state for Faculty
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => const Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(color: Colors.white),
+                SizedBox(height: 16),
+                Text(
+                  "Generating AI Quiz for Students...",
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        // 2. Fetch images used and generate quiz
+        final images = await _mysqlService.fetchLectureImages(widget.roomId);
+        final quiz = await _mistralService.generateQuiz(images);
+
+        // 3. Broadcast Quiz Data to all students
+        final dynamic canvasState = _canvasKey.currentState;
+        if (canvasState != null) {
+          debugPrint("Faculty: Broadcasting quiz to students");
+          canvasState.broadcastQuiz(quiz);
+        }
+
+        // 4. Update DB and close room
+        await _mysqlService.endLecture(widget.roomId);
+
+        // 5. Notify home pages
+        await Supabase.instance.client.channel('global_updates').sendBroadcastMessage(
+          event: 'refresh_lectures',
+          payload: {},
+        );
+        
+        if (mounted) {
+          Navigator.pop(context); // Remove loading dialog
+          Navigator.pop(context); // Go back home
+        }
+      } catch (e) {
+        if (mounted) {
+          Navigator.pop(context); // Remove loading if failed
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text("Error generating quiz: $e")),
+          );
+        }
+      }
+    }
+  }
 
   void onTapRecored() async {}
 
@@ -64,14 +148,18 @@ class _ClassroomPageState extends State<NewClassroomPage> with SingleTickerProvi
         title: Text(
           "SIH",
           style: GoogleFonts.roboto(
-            color: Theme
-                .of(context)
-                .colorScheme
-                .inversePrimary,
+            color: Theme.of(context).colorScheme.inversePrimary,
             fontWeight: FontWeight.w900,
             fontSize: 25,
           ),
         ),
+        actions: [
+          TextButton.icon(
+            onPressed: _endLecture,
+            icon: const Icon(Icons.stop_circle, color: Colors.red),
+            label: const Text("End", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+          ),
+        ],
       ) : null,
 
       body: orientation == Orientation.portrait
@@ -89,6 +177,7 @@ class _ClassroomPageState extends State<NewClassroomPage> with SingleTickerProvi
           SizedBox(
             height: MediaQuery.of(context).size.height * 0.3,
             child:CreatorCanvas(
+              key: _canvasKey,
               roomId: widget.roomId, // Same room ID as creator
               username: widget.username,
               serverUrl: 'wss://websocketboard.onrender.com',
@@ -176,10 +265,11 @@ class _ClassroomPageState extends State<NewClassroomPage> with SingleTickerProvi
               children: [
                 // Canvas fills all available space
                 Positioned.fill(
-                  child: ReceiverCanvas(
-                    roomId: 'your-room-id', // Same room ID as creator
-                    username: 'Viewer Name',
-                    serverUrl: 'wss://websocketboard.onrender.com',
+                  child: CreatorCanvas(
+                    key: _canvasKey,
+                    roomId: widget.roomId, 
+                    username: widget.username,
+                    serverUrl: '',
                   ),
                 ),
 
@@ -258,6 +348,14 @@ class _ClassroomPageState extends State<NewClassroomPage> with SingleTickerProvi
                   onPressed: () {
                     // handle questions overlay here
                   },
+                ),
+              ),
+              CircleAvatar(
+                radius: 20,
+                backgroundColor: Colors.red.shade900,
+                child: IconButton(
+                  icon: const Icon(Icons.power_settings_new, color: Colors.white),
+                  onPressed: _endLecture,
                 ),
               ),
             ],

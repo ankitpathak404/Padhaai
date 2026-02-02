@@ -1,3 +1,0 @@
-D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/nuget-populate.dir
-D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/ALL_BUILD.dir
-D:/Projects/SmartClassroom/build/windows/x64/_deps/nuget-subbuild/CMakeFiles/ZERO_CHECK.dir

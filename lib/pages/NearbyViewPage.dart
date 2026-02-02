@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lottie/lottie.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../Nearby/NearbyAuto.dart';
 
@@ -16,10 +17,41 @@ class _NearbyviewPageState extends State<NearbyviewPage> {
 
   NearbyAutoManager? _manager;
 
-  void _toggleAutoConnect(bool val) {
-    setState(() => _autoConnect = val);
+  Future<bool> _checkPermissions() async {
+    final permissions = [
+      Permission.location,
+      Permission.bluetoothScan,
+      Permission.bluetoothConnect,
+      Permission.bluetoothAdvertise,
+      Permission.nearbyWifiDevices,
+    ];
 
+    Map<Permission, PermissionStatus> statuses = await permissions.request();
+
+    bool allGranted = statuses.values.every((status) => status.isGranted);
+
+    if (!allGranted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Permissions required for Nearby Share to work"),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+    return allGranted;
+  }
+
+  Future<void> _toggleAutoConnect(bool val) async {
     if (val) {
+      bool hasPermissions = await _checkPermissions();
+      if (!hasPermissions) {
+        setState(() => _autoConnect = false);
+        return;
+      }
+
+      setState(() => _autoConnect = true);
       _manager = NearbyAutoManager(
         userName: "User_${DateTime.now().millisecondsSinceEpoch}",
         docs: ["doc1.pdf", "doc2.txt"], // TODO: replace with your picked files
@@ -105,12 +137,7 @@ class _NearbyviewPageState extends State<NearbyviewPage> {
                       ),
                       Switch(
                         value: _autoConnect,
-                        onChanged: (val) {
-                          setState(() {
-                            _autoConnect = val;
-                          });
-                          debugPrint("Auto connect: $val");
-                        },
+                        onChanged: _toggleAutoConnect,
                         activeThumbColor: Colors.green,       // Thumb color when ON
                         activeTrackColor: Colors.green.shade200, // Track color when ON
                         inactiveThumbColor: Colors.red,  // Thumb color when OFF

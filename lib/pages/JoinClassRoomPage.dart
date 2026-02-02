@@ -8,18 +8,56 @@ import 'package:sihapp/components/MessageCard.dart';
 import '../Canvas/CreatorCanvas.dart';
 import '../Canvas/ReceiverCanvas.dart';
 import '../components/MessagesModel.dart';
+import '../services/mysql_service.dart';
+import 'QuizPage.dart';
 
 class ClassroomPage extends StatefulWidget {
   final String roomId;
   final String username;
-  const ClassroomPage({super.key,required this.roomId,
-    required this.username});
+  final bool animateHistory;
+  final String? roomPin; // PIN for AI session
+  const ClassroomPage({
+    super.key,
+    required this.roomId,
+    required this.username,
+    this.animateHistory = true,
+    this.roomPin,
+  });
 
   @override
   State<ClassroomPage> createState() => _ClassroomPageState();
 }
 
 class _ClassroomPageState extends State<ClassroomPage> with SingleTickerProviderStateMixin {
+  final MySQLService _mysqlService = MySQLService();
+  int? _attendanceId;
+  bool _isEnding = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _logJoin();
+  }
+
+  Future<void> _logJoin() async {
+    try {
+      final id = await _mysqlService.logAttendanceJoin(widget.roomId, widget.username);
+      setState(() {
+        _attendanceId = id;
+      });
+    } catch (e) {
+      debugPrint("Error logging join: $e");
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_attendanceId != null) {
+      _mysqlService.logAttendanceLeave(_attendanceId!);
+    }
+    super.dispose();
+  }
+
   void onTapRecored() async {}
   void onTapNewRoom() async {}
   void onSendMessage() async {}
@@ -36,6 +74,44 @@ class _ClassroomPageState extends State<ClassroomPage> with SingleTickerProvider
     });
   }
 
+  void _onLectureEnd() {
+    // This handles the fallback "lecture ended" broadcast if quiz fails or is skipped
+    if (!mounted || _isEnding) return;
+    _showEndSnackBar();
+    Navigator.of(context).pop();
+  }
+
+  void _onQuizStart(List<Map<String, dynamic>> quiz) {
+    if (!mounted || _isEnding) return;
+    
+    setState(() {
+      _isEnding = true;
+    });
+
+    debugPrint("Student: Quiz started by Faculty with ${quiz.length} questions.");
+    
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => QuizPage(
+          quizData: quiz,
+          lectureName: "Current Lecture",
+          attendanceId: _attendanceId,
+        ),
+      ),
+    );
+  }
+
+  void _showEndSnackBar() {
+     ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text("The lecture has been ended by the faculty."),
+        duration: Duration(seconds: 3),
+        backgroundColor: Colors.redAccent,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final orientation = MediaQuery.of(context).orientation;
@@ -43,18 +119,20 @@ class _ClassroomPageState extends State<ClassroomPage> with SingleTickerProvider
     return Scaffold(
       resizeToAvoidBottomInset: true,
       backgroundColor: Theme.of(context).colorScheme.primary,
-      appBar: orientation == Orientation.portrait
-          ? AppBar(
+      appBar: AppBar(
         title: Text(
-          "SIH",
+          "Classroom",
           style: GoogleFonts.roboto(
             color: Theme.of(context).colorScheme.inversePrimary,
             fontWeight: FontWeight.w900,
             fontSize: 25,
           ),
         ),
-      )
-          : null,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
       body: orientation == Orientation.portrait
           ? _buildPortraitLayout()
           : _buildLandscapeLayout(),
@@ -69,10 +147,14 @@ class _ClassroomPageState extends State<ClassroomPage> with SingleTickerProvider
           // Drawing board stays fixed
           SizedBox(
             height: MediaQuery.of(context).size.height * 0.3,
-            child: ReceiverCanvas(
-              roomId: widget.roomId, // Same room ID as creator
+            child:ReceiverCanvas(
+              roomId: widget.roomId, 
               username: widget.username,
+              roomPin: widget.roomPin, // Pass PIN
               serverUrl: 'wss://websocketboard.onrender.com',
+              animateHistory: widget.animateHistory,
+              onLectureEnd: _onLectureEnd,
+              onQuizStart: _onQuizStart,
             )
           ),
 
@@ -147,10 +229,14 @@ class _ClassroomPageState extends State<ClassroomPage> with SingleTickerProvider
               children: [
                 // Canvas fills all available space
                 Positioned.fill(
-                  child: CreatorCanvas(
-                    roomId: 'your-room-id',
-                    username: 'Creator Name',
-                    serverUrl: 'wss://websocketboard.onrender.com',
+                  child: ReceiverCanvas(
+                    roomId: widget.roomId,
+                    username: widget.username,
+                    roomPin: widget.roomPin, // Pass PIN
+                    serverUrl: '',
+                    animateHistory: widget.animateHistory,
+                    onLectureEnd: _onLectureEnd,
+                    onQuizStart: _onQuizStart,
                   ),
                 ),
 
@@ -190,6 +276,15 @@ class _ClassroomPageState extends State<ClassroomPage> with SingleTickerProvider
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              CircleAvatar(
+                radius: 20,
+                backgroundColor: Colors.grey,
+                child: IconButton(
+                  icon: const Icon(Icons.home, color: Colors.white),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ),
+              const SizedBox(height: 20),
               CircleAvatar(
                 radius: 20,
                 backgroundColor: Colors.blue,

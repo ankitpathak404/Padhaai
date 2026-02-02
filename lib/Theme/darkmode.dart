@@ -12,5 +12,20 @@ ThemeData darkMode =ThemeData(
     bodyColor: Color.fromARGB(255, 221, 220, 220),
     displayColor: Colors.white,
   ),
-
+  datePickerTheme: DatePickerThemeData(
+    cancelButtonStyle: ButtonStyle(
+      foregroundColor: WidgetStateProperty.all(Colors.white),
+    ),
+    confirmButtonStyle: ButtonStyle(
+      foregroundColor: WidgetStateProperty.all(Colors.white),
+    ),
+  ),
+  timePickerTheme: TimePickerThemeData(
+    cancelButtonStyle: ButtonStyle(
+      foregroundColor: WidgetStateProperty.all(Colors.white),
+    ),
+    confirmButtonStyle: ButtonStyle(
+      foregroundColor: WidgetStateProperty.all(Colors.white),
+    ),
+  ),
 );

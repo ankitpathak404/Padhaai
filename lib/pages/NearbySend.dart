@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:nearby_connections/nearby_connections.dart' as nc;
 
 class NearbysendPage extends StatefulWidget {
@@ -76,12 +77,53 @@ class _NearbysendPageState extends State<NearbysendPage> {
     }
   }
 
+  Future<bool> _checkPermissions() async {
+    final permissions = [
+      Permission.location,
+      Permission.bluetoothScan,
+      Permission.bluetoothConnect,
+      Permission.bluetoothAdvertise,
+      Permission.nearbyWifiDevices,
+    ];
+
+    Map<Permission, PermissionStatus> statuses = await permissions.request();
+
+    bool allGranted = statuses.values.every((status) => status.isGranted);
+
+    if (!allGranted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Permissions required for Nearby Share to work"),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+    return allGranted;
+  }
+
   Future<void> _startAdvertising() async {
     if (_isAdvertising || userName.isEmpty) return;
 
-    setState(() {
-      _isAdvertising = true;
-    });
+    bool hasPermissions = await _checkPermissions();
+    if (!hasPermissions) {
+      if (mounted) {
+        setState(() {
+          _isAdvertising = false;
+        });
+      }
+      return;
+    }
+
+    // ✅ Robustness: Stop any existing advertising first
+    await nc.Nearby().stopAdvertising();
+
+    if (mounted) {
+      setState(() {
+        _isAdvertising = true;
+      });
+    }
 
     try {
       await nc.Nearby().startAdvertising(
@@ -98,6 +140,14 @@ class _NearbysendPageState extends State<NearbysendPage> {
               if (payload.type == nc.PayloadType.BYTES) {
                 String data = utf8.decode(payload.bytes!);
                 debugPrint("Data received: $data");
+                try {
+                  final decoded = jsonDecode(data);
+                  if (decoded is Map<String, dynamic> && decoded['type'] == 'request_file') {
+                    _handleFileRequest(endid, decoded['fileName']);
+                  }
+                } catch (e) {
+                  debugPrint("Error parsing request: $e");
+                }
               }
             },
             onPayloadTransferUpdate: (endid, update) {
@@ -109,7 +159,15 @@ class _NearbysendPageState extends State<NearbysendPage> {
           debugPrint("Connection result for $endpointId: $status");
           if (status == nc.Status.CONNECTED) {
             _connectedEndpoints.add(endpointId);
-            _addDiscoveredReceiver(endpointId, "Receiver_${endpointId.substring(0, 6)}");
+            _addDiscoveredReceiver(
+                endpointId,
+                "Receiver_${endpointId.length > 6 ? endpointId.substring(0, 6) : endpointId}");
+
+            // ✅ AUTO-SYNC: Send my info after a short delay to ensure channel stability
+            debugPrint("Triggering auto-sync for $endpointId in 1s...");
+            Future.delayed(const Duration(seconds: 1), () {
+              _sendToReceiver(endpointId, "Receiver");
+            });
           }
         },
         onDisconnected: (endpointId) {
@@ -122,9 +180,11 @@ class _NearbysendPageState extends State<NearbysendPage> {
 
     } catch (e) {
       debugPrint("Error starting advertising: $e");
-      setState(() {
-        _isAdvertising = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isAdvertising = false;
+        });
+      }
     }
   }
 
@@ -133,9 +193,11 @@ class _NearbysendPageState extends State<NearbysendPage> {
     if (!_isAdvertising) return;
     try {
       await nc.Nearby().stopAdvertising();
-      setState(() {
-        _isAdvertising = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isAdvertising = false;
+        });
+      }
       debugPrint("Stopped advertising");
     } catch (e) {
       debugPrint("Error stopping advertising: $e");
@@ -145,29 +207,33 @@ class _NearbysendPageState extends State<NearbysendPage> {
 
 
   void _addDiscoveredReceiver(String endpointId, String receiverName) {
-    setState(() {
-      // Check if receiver already exists
-      final existingIndex = nearbyReceivers.indexWhere(
-              (receiver) => receiver["endpointId"] == endpointId
-      );
+    if (mounted) {
+      setState(() {
+        // Check if receiver already exists
+        final existingIndex = nearbyReceivers.indexWhere(
+            (receiver) => receiver["endpointId"] == endpointId);
 
-      if (existingIndex == -1) {
-        nearbyReceivers.add({
-          "name": receiverName,
-          "endpointId": endpointId,
-          "status": "Connected",
-          "docs": selectedFiles.map((path) => path.split('/').last).toList(),
-        });
-        _filterReceivers(_searchController.text);
-      }
-    });
+        if (existingIndex == -1) {
+          nearbyReceivers.add({
+            "name": receiverName,
+            "endpointId": endpointId,
+            "status": "Connected",
+            "docs": selectedFiles.map((path) => path.split('/').last).toList(),
+          });
+          _filterReceivers(_searchController.text);
+        }
+      });
+    }
   }
 
   void _removeDiscoveredReceiver(String endpointId) {
-    setState(() {
-      nearbyReceivers.removeWhere((receiver) => receiver["endpointId"] == endpointId);
-      _filterReceivers(_searchController.text);
-    });
+    if (mounted) {
+      setState(() {
+        nearbyReceivers
+            .removeWhere((receiver) => receiver["endpointId"] == endpointId);
+        _filterReceivers(_searchController.text);
+      });
+    }
   }
 
   @override
@@ -215,20 +281,26 @@ class _NearbysendPageState extends State<NearbysendPage> {
         );
       });
 
-      // Update docs for existing receivers
+      // Update docs for existing receivers and broadcast to them
       for (var receiver in nearbyReceivers) {
-        receiver["docs"] = selectedFiles.map((path) => path.split('/').last).toList();
+        receiver["docs"] =
+            selectedFiles.map((path) => path.split('/').last).toList();
+        _sendToReceiver(receiver["endpointId"], receiver["name"]);
       }
 
-      debugPrint("Files selected: ${selectedFiles.length}");
+      debugPrint("Files selected and broadcast to ${nearbyReceivers.length} receivers.");
     }
   }
 
   Future<void> _sendToReceiver(String endpointId, String receiverName) async {
-    if (selectedFiles.isEmpty) {
-      _showSnackBar("Please select files first");
-      return;
-    }
+    // Note: We proceed even if selectedFiles is empty so the receiver 
+    // at least gets our Name and sees an explicit "No files" state.
+
+    debugPrint("========== SENDING DATA ==========");
+    debugPrint("To endpoint: $endpointId");
+    debugPrint("Sender name: $userName");
+    debugPrint("Selected files count: ${selectedFiles.length}");
+    debugPrint("Files: $selectedFiles");
 
     try {
       // Create payload with user info and file list
@@ -239,16 +311,53 @@ class _NearbysendPageState extends State<NearbysendPage> {
       };
 
       final jsonString = jsonEncode(payload);
+      debugPrint("JSON Payload: $jsonString");
+      debugPrint("Payload size: ${jsonString.length} chars");
+      
       final bytes = utf8.encode(jsonString);
+      debugPrint("Bytes size: ${bytes.length}");
 
       await nc.Nearby().sendBytesPayload(endpointId, bytes);
+      debugPrint("✅ Payload sent successfully!");
 
-      _showSnackBar("Sent file list to $receiverName");
-      debugPrint("Sent payload to $endpointId: $jsonString");
+      _showSnackBar("Sent ${selectedFiles.length} files to $receiverName");
 
     } catch (e) {
-      debugPrint("Error sending to $endpointId: $e");
+      debugPrint("❌ Error sending to $endpointId: $e");
       _showSnackBar("Failed to send to $receiverName");
+    }
+  }
+
+  void _handleFileRequest(String endpointId, String fileName) async {
+    // Find the file path from selectedFiles
+    final filePath = selectedFiles.firstWhere(
+      (path) => path.split('/').last == fileName,
+      orElse: () => "",
+    );
+
+    if (filePath.isNotEmpty) {
+      debugPrint("Sending file $fileName to $endpointId");
+      try {
+        // First, send filename metadata
+        final metadata = {
+          "type": "file_metadata",
+          "fileName": fileName,
+        };
+        final metadataBytes = utf8.encode(jsonEncode(metadata));
+        await nc.Nearby().sendBytesPayload(endpointId, metadataBytes);
+        debugPrint("📋 Sent filename metadata: $fileName");
+        
+        // Small delay to ensure metadata arrives first
+        await Future.delayed(const Duration(milliseconds: 100));
+        
+        // Then send the actual file
+        await nc.Nearby().sendFilePayload(endpointId, filePath);
+        debugPrint("📁 Sent file payload: $filePath");
+      } catch (e) {
+        debugPrint("Error sending file: $e");
+      }
+    } else {
+      debugPrint("File $fileName not found in selectedFiles");
     }
   }
 

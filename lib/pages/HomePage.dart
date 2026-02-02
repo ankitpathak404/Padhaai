@@ -16,7 +16,7 @@ class _HomePageState extends State<HomePage> {
   // Mock class list
   final List<Map<String, dynamic>> classList = [
     {"className": "Math Lecture", "creatorName": "Prof. Sharma", "classType": "Live"},
-    {"className": "AI Workshop", "creatorName": "Dr. Ramesh", "classType": "Planned"},
+    {"className": "AI Workshop", "creatorName": "Dr. Ramesh", "classType": "Recorded"},
     {"className": "Physics Revision", "creatorName": "Prof. Mehta", "classType": "Over"},
   ];
 
@@ -206,7 +206,7 @@ class _HomePageState extends State<HomePage> {
 class ClassTile extends StatelessWidget {
   final String className;
   final String creatorName;
-  final String classType; // Live | Planned | Over
+  final String classType; // Live | Recorded | Over
 
   const ClassTile({
     super.key,
@@ -219,7 +219,7 @@ class ClassTile extends StatelessWidget {
     switch (classType) {
       case "Live":
         return Colors.green;
-      case "Planned":
+      case "Recorded":
         return Colors.orange;
       case "Over":
         return Colors.red;

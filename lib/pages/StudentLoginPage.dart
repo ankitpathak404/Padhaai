@@ -1,6 +1,8 @@
+import 'package:flutter/material.dart';
 import 'package:sihapp/components/my_buttons.dart';
 import 'package:sihapp/components/my_textfield.dart';
-import 'package:flutter/material.dart';
+import '../services/mysql_service.dart';
+import '../services/session_service.dart';
 
 class StudentLoginPage extends StatefulWidget {
   final void Function()? onTap;
@@ -21,8 +23,56 @@ class _StudentLoginPageState extends State<StudentLoginPage> {
   }
 
 
+  final MySQLService _mysqlService = MySQLService();
+  final SessionService _sessionService = SessionService();
+  bool _isLoading = false;
+
   void login() async {
-    Navigator.pushNamed(context, '/student_home');
+    if (emailController.text.isEmpty || passwordController.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Please fill all fields")),
+      );
+      return;
+    }
+
+    setState(() => _isLoading = true);
+
+    try {
+      final response = await _mysqlService.login(
+        emailController.text,
+        passwordController.text,
+        'student',
+      );
+
+      if (response.containsKey('error')) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(response['error'])),
+          );
+        }
+      } else {
+        // Success
+        await _sessionService.saveSession(
+          userId: (response['id'] ?? '').toString(),
+          userName: (response['name'] ?? 'Student').toString(),
+          userType: 'student',
+        );
+
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/student_home', (route) => false);
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Login error: $e")),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
 
@@ -97,11 +147,13 @@ class _StudentLoginPageState extends State<StudentLoginPage> {
 
                   const SizedBox(height: 25),
 
-                  // Sign-in Button
-                  MyButtons(
-                    text: "Login",
-                    onTap: login,
-                  ),
+                   // Sign-in Button
+                  _isLoading
+                    ? const CircularProgressIndicator()
+                    : MyButtons(
+                        text: "Login",
+                        onTap: login,
+                      ),
 
 
 
